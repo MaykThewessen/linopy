@@ -837,6 +837,41 @@ def test_highs_direct_raises_on_rejected_named_model(
 
 
 @pytest.mark.skipif("highs" not in available_solvers, reason="Highspy not installed")
+@pytest.mark.parametrize("sparse", [False, True])
+def test_highs_rejected_row_reports_constraint_after_masking(sparse: bool) -> None:
+    m = Model(sparse=sparse)
+    snapshots = pd.Index(["kept", "masked", "offending", "later"], name="snapshot")
+    x = m.add_variables(lower=0, coords=[snapshots], name="x")
+    factors = pd.Series([1, 1e17, -2e12, 1e16], index=snapshots)
+    mask = pd.Series([True, False, True, True], index=snapshots)
+    m.add_constraints(x * factors <= 10, mask=mask, name="line_limit")
+    m.add_objective(x.sum())
+
+    with pytest.raises(ValueError, match="HiGHS rejected the model") as exc:
+        m.solve(solver_name="highs", io_api="direct", large_matrix_value=1e12)
+
+    message = str(exc.value)
+    assert "matrix row 1" in message
+    assert "label 2" in message
+    assert "line_limit" in message and "offending" in message
+    assert "-2e+12" in message and "large_matrix_value=1e+12" in message
+
+
+@pytest.mark.skipif("highs" not in available_solvers, reason="Highspy not installed")
+def test_highs_rejected_window_reports_original_label() -> None:
+    from linopy.solvers import Highs
+
+    m = Model()
+    x = m.add_variables(lower=0, name="x")
+    m.add_constraints(x >= 0)
+    m.add_constraints(1e16 * x <= 1)
+    m.add_objective(1.0 * x)
+    window = m.matrices.take(np.array([1]), np.array([0]))
+    with pytest.raises(ValueError, match=r"matrix row 0 .*label 1"):
+        Highs._build_solver_model(window, names=None, sos=[])
+
+
+@pytest.mark.skipif("highs" not in available_solvers, reason="Highspy not installed")
 def test_highs_build_raises_on_rejected_option() -> None:
     from linopy.solvers import Highs
 

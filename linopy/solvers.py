@@ -1976,6 +1976,34 @@ class Highs(Solver[None]):
         return h
 
     @staticmethod
+    def _matrix_error(h: highspy.Highs, M: Matrices, A: csr_array) -> str:
+        """Locate the first oversized entry in the submitted CSR on rejection."""
+        from linopy.matrices import MatrixAccessor
+
+        fallback = "HiGHS rejected the model. Check the HiGHS log for details."
+        status, limit = h.getOptionValue("large_matrix_value")
+        if status != highspy.HighsStatus.kOk or not A.nnz:
+            return fallback
+
+        oversized = (A.data >= limit) | (A.data <= -limit)
+        entry = int(oversized.argmax())
+        if not oversized[entry]:
+            return fallback
+
+        row = int(np.searchsorted(A.indptr, entry, side="right") - 1)
+        label = int(M.clabels[row])
+        location = f"matrix row {row} (label {label})"
+        if isinstance(M, MatrixAccessor):
+            name, coords = M._parent.constraints.get_label_position(label)
+            location += f" in {name}"
+            if coords:
+                location += f" {coords}"
+        return (
+            f"HiGHS rejected the model. Coefficient {A.data[entry]:g} at {location} "
+            f"has magnitude at or above large_matrix_value={limit:g}."
+        )
+
+    @staticmethod
     def _build_solver_model(
         M: Matrices,
         *,
@@ -2027,9 +2055,7 @@ class Highs(Solver[None]):
             integrality,
         )
         if status == highspy.HighsStatus.kError:
-            raise ValueError(
-                "HiGHS rejected the model. Check the HiGHS log for details."
-            )
+            raise ValueError(Highs._matrix_error(h, M, A))
 
         if names is not None:
             print_variables, print_constraints = names
